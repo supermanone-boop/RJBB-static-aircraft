@@ -6,18 +6,18 @@ if(!C||!g)throw Error("GeoFS/Cesium not found");
 let wait=0;
 while(!g.api?.viewer&&wait++<120)await new Promise(r=>setTimeout(r,250));
 if(!g.api?.viewer)throw Error("GeoFS initialization timeout");
+
 const scene=g.api.viewer.scene;
 const BASE="https://raw.githubusercontent.com/supermanone-boop/model/refs/heads/main/";
-const RAD=Math.PI/180,OFFSET=1.5,SCALE=1;
+const RAD=Math.PI/180,OFFSET=2.5,SCALE=1;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
-
 const exact={
 PEACH:"airbus_a320-214(Easyjet)_Peach_Aviation.glb",
 VIETJET:"Airbus_a321-211__Vietjet(1).glb",
 ANA321:"Airbus_a321-211__ANA_(new_design).glb",
 STAR:"Airbus_a320neo_(Iberia)_Starflyer.glb",
-EMIRATES:"Airbus_A380_Emirates_(NBA_livery)_🥇.gltf",
-CATHAY:"Airbus_A350_Cathay_Pacific.glb",
+EMIRATES:"Airbus_A380_Emiraes_(NBA_livery)_🥇.gltf",
+CATHAY:"Airbus_A350_Cathay_acific.glb",
 ETIHAD:"Boeing_787-10_Dreamliner_(Etihad)_Etihad_Airways_(Greenliner_livery).glb",
 PHIL:"Airbus_a321-232_Philippine_Airlines.glb",
 FEDEX:"Boeing_767-400_FedEx.glb",
@@ -66,50 +66,101 @@ const coordinates=[
 [36,34.432627,135.243737,321.34,"EMIRATES"]
 ];
 
-let paths=[];
+const basename=p=>p.split("/").pop();
+const urlFor=p=>BASE+p.split("/").map(encodeURIComponent).join("/");
+let paths=[],repoOK=false;
+
 try{
-const r=await fetch("https://api.github.com/repos/supermanone-boop/model/git/trees/main?recursive=1");
+const r=await fetch("https://api.github.com/repos/supermanone-boop/model/git/trees/main?recursive=1",{cache:"no-store"});
 if(!r.ok)throw Error("GitHub API "+r.status);
 const j=await r.json();
 paths=(j.tree||[]).filter(x=>x.type==="blob"&&/\.(glb|gltf)$/i.test(x.path)).map(x=>x.path);
-}catch(e){console.warn("[KIX] Repository listing unavailable:",e);}
+repoOK=paths.length>0;
+console.log("[KIX] Repository files:",paths.length);
+}catch(e){
+console.warn("[KIX] Repository tree unavailable:",e);
+}
 
-const basename=p=>p.split("/").pop();
 function exactPath(name){
-return paths.find(p=>basename(p).toLowerCase()===name.toLowerCase())||name;
+return paths.find(p=>basename(p).toLowerCase()===name.toLowerCase())||null;
 }
 function findPath(regex){
 return paths.find(p=>regex.test(basename(p)))||null;
 }
-const assets={};
-for(const [k,v] of Object.entries(exact))assets[k]=exactPath(v);
-assets.UPS=findPath(/ups/i);
-assets.JETSTAR=findPath(/jetstar/i);
-assets.ANA764=findPath(/(?:(?:767[-_ ]?400|764).*ana|ana.*(?:767[-_ ]?400|764))/i)||"Boeing_767-400_ANA.glb";
-const passengerPool=["VIETJET","ANA321","STAR","CATHAY","ETIHAD","PHIL","ANA787","ANA764","JETSTAR","JAL"];
-const availablePool=passengerPool.filter(k=>assets[k]);
-function resolve(key){
-if(key==="RANDOM")key=availablePool[Math.floor(Math.random()*availablePool.length)]||"ANA787";
-let p=assets[key];
-if(!p){
-const fallback={UPS:"FEDEX",JETSTAR:"STAR",ANA764:"ANA787"};
-p=assets[fallback[key]];
-console.warn("[KIX] Fallback:",key,"=>",fallback[key]);
+
+async function exists(file){
+if(!file)return false;
+try{
+const r=await fetch(urlFor(file),{method:"HEAD",cache:"no-store"});
+return r.ok;
+}catch(e){
+return false;
 }
-return p;
 }
 
-for(const m of window.__kixAircraftModels||[]){
+const assets={};
+for(const [k,v] of Object.entries(exact)){
+assets[k]=repoOK?exactPath(v):v;
+}
+
+assets.UPS=repoOK?findPath(/ups/i):"UPS.glb";
+assets.JETSTAR=repoOK?findPath(/jet.?star/i):"Jetstar.glb";
+assets.ANA764=repoOK?
+findPath(/(?:(?:767[-_ ]?400|764).*ana|ana.*(?:767[-_ ]?400|764))/i):
+"Boeing_767-400_ANA.glb";
+
+const passengerPattern=/(airbus|boeing|a20n|a21n|a320|a321|a330|a350|a380|b737|b738|b748|b763|b77|b78|b79|737|747|757|767|777|787|embraer|crj|atr|jetstar|peach|ana|jal|philippine|vietjet|cathay|etihad|starflyer|asiana|scoot|thai|eva|china|korean|iberia|airasia|hong.?kong)/i;
+const cargoPattern=/(cargo|freight|freighter|fed.?ex|ups|dhl|tnt|md.?11|md11|dc.?10|dc10|yamato|transport)/i;
+
+let randomPool=[];
+if(repoOK){
+randomPool=paths.filter(p=>
+passengerPattern.test(basename(p))&&
+!cargoPattern.test(basename(p))
+);
+}else{
+const fallbackKeys=["PEACH","VIETJET","ANA321","STAR","CATHAY","ETIHAD","PHIL","ANA787","ANA764","JETSTAR","JAL"];
+const checked=await Promise.all(fallbackKeys.map(async k=>({
+key:k,file:assets[k],ok:await exists(assets[k])
+})));
+randomPool=checked.filter(x=>x.ok).map(x=>x.file);
+}
+
+randomPool=[...new Set(randomPool)];
+for(let i=randomPool.length-1;i>0;i--){
+const j=Math.floor(Math.random()*(i+1));
+[randomPool[i],randomPool[j]]=[randomPool[j],randomPool[i]];
+}
+let randomIndex=0;
+
+function randomAircraft(){
+if(!randomPool.length)return null;
+if(randomIndex>=randomPool.length){
+randomIndex=0;
+for(let i=randomPool.length-1;i>0;i--){
+const j=Math.floor(Math.random()*(i+1));
+[randomPool[i],randomPool[j]]=[randomPool[j],randomPool[i]];
+}
+}
+return randomPool[randomIndex++];
+}
+
+if(!randomPool.length){
+console.error("[KIX] No verified passenger models available for random positions.");
+}
+
+const old=window.__kixAircraftModels||[];
+for(const m of old){
 try{scene.primitives.remove(m);}catch(e){}
 }
 window.__kixAircraftModels=[];
 
 async function getHeight(lat,lon){
 const cart=C.Cartographic.fromDegrees(lon,lat);
-for(let i=0;i<30;i++){
+for(let i=0;i<40;i++){
 try{
 const h=scene.globe.getHeight(cart);
-if(Number.isFinite(h)&&(h!==0||scene.globe.tilesLoaded||i===29))return h;
+if(Number.isFinite(h)&&(h!==0||scene.globe.tilesLoaded||i===39))return h;
 }catch(e){}
 scene.requestRender();
 await delay(200);
@@ -117,33 +168,63 @@ await delay(200);
 return 0;
 }
 
+async function resolve(key){
+if(key==="RANDOM"){
+const p=randomAircraft();
+if(p)return p;
+console.error("[KIX] Random model unavailable");
+return null;
+}
+if(key==="UPS"){
+if(assets.UPS)return assets.UPS;
+console.warn("[KIX] UPS model missing; using FedEx B767");
+return assets.FEDEX;
+}
+if(key==="JETSTAR"){
+if(assets.JETSTAR)return assets.JETSTAR;
+console.warn("[KIX] Jetstar model missing; using passenger substitute");
+return assets.STAR;
+}
+return assets[key]||null;
+}
+
 async function place(entry){
 const [no,lat,lon,heading,key]=entry;
-const file=resolve(key);
+let file=await resolve(key);
 if(!file){
 console.error("[KIX] Missing model:",no,key);
 return false;
 }
+
+if(!repoOK&&!await exists(file)){
+console.error("[KIX] File not found:",no,file);
+return false;
+}
+
 let model;
 try{
 const h=await getHeight(lat,lon);
 const pos=C.Cartesian3.fromDegrees(lon,lat,h+OFFSET);
 const hpr=new C.HeadingPitchRoll(heading*RAD,0,0);
 const matrix=C.Transforms.headingPitchRollToFixedFrame(pos,hpr,C.Ellipsoid.WGS84);
-const url=BASE+file.split("/").map(encodeURIComponent).join("/");
 model=C.Model.fromGltf({
-url,
+url:urlFor(file),
 modelMatrix:matrix,
 scale:SCALE,
 allowPicking:false
 });
 scene.primitives.add(model);
-await model.readyPromise;
 window.__kixAircraftModels.push(model);
+await model.readyPromise;
+scene.requestRender();
 console.log("[KIX] Loaded",no,key,basename(file),"ground:",h,"offset:",OFFSET);
 return true;
 }catch(e){
-if(model)try{scene.primitives.remove(model);}catch(_){}
+if(model){
+try{scene.primitives.remove(model);}catch(_){}
+const i=window.__kixAircraftModels.indexOf(model);
+if(i>=0)window.__kixAircraftModels.splice(i,1);
+}
 console.error("[KIX] Load failed:",no,key,file,e);
 return false;
 }
@@ -159,5 +240,7 @@ await delay(150);
 }
 await Promise.all([worker(),worker()]);
 scene.requestRender();
-console.log("[KIX] COMPLETE",success+"/"+coordinates.length,"ALL OFFSET +1.5m");
+console.log("[KIX] COMPLETE",success+"/"+coordinates.length);
+console.log("[KIX] RANDOM POOL:",randomPool.length);
+console.log("[KIX] ALL AIRCRAFT HEIGHT +2.5m");
 })();
